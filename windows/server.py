@@ -25,7 +25,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 APP_NAME = "PrintBridge"
 VERSION = "1.2.0"
 # 守护进程/开机自启用 --service 启动：完全静默，不弹任何窗口
-SERVICE_MODE = "--service" in sys.argv
+# --svc：由 Windows 服务控制管理器(SCM)启动，需要响应 start/stop 控制
+SERVICE_MODE = ("--service" in sys.argv) or ("--svc" in sys.argv)
+_IN_SERVICE_WORKER = False   # 防止 _svc_worker 调 main() 时再次进入服务分发
+_HTTPD = None                # 服务模式下由 STOP 控制关闭
+_SERVICE_READY = False       # HTTP 是否已就绪（用于服务模式及时上报 RUNNING）
 FROZEN = getattr(sys, "frozen", False)
 # 打包成 exe 后：配置与数据放在 exe 同级目录，静态资源在临时解包目录
 APP_DIR = os.path.dirname(sys.executable) if FROZEN else os.path.dirname(os.path.abspath(__file__))
@@ -671,7 +675,123 @@ def open_console(port):
         return False
 
 
+# ---------------- Windows 服务（SCM）支持 ----------------
+def _svc_worker(stop_event):
+    """在服务模式下跑主逻辑（会阻塞在 serve_forever）"""
+    global _IN_SERVICE_WORKER
+    _IN_SERVICE_WORKER = True
+    try:
+        main()
+    except SystemExit as e:
+        log("服务模式：主逻辑退出 code=%s" % e.code)
+    except BaseException as e:
+        log("服务模式异常：%r" % e)
+    finally:
+        stop_event.set()
+
+
+def _run_as_windows_service():
+    """由服务控制管理器(SCM)启动时注册控制接口。
+
+    SCM 要求 30 秒内报告 SERVICE_RUNNING；服务默认工作目录是 System32，
+    必须自行切到程序目录，否则 config.json / data 会落到错误位置。
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+
+    SERVICE_WIN32_OWN_PROCESS = 0x00000010
+    SERVICE_ACCEPT_STOP = 0x00000001
+    SERVICE_START_PENDING = 0x00000002
+    SERVICE_STOP_PENDING = 0x00000003
+    SERVICE_RUNNING = 0x00000004
+    SERVICE_STOPPED = 0x00000001
+    SERVICE_CONTROL_STOP = 0x00000001
+
+    class SERVICE_STATUS(ctypes.Structure):
+        _fields_ = [("dwServiceType", wintypes.DWORD),
+                    ("dwCurrentState", wintypes.DWORD),
+                    ("dwControlsAccepted", wintypes.DWORD),
+                    ("dwWin32ExitCode", wintypes.DWORD),
+                    ("dwServiceSpecificExitCode", wintypes.DWORD),
+                    ("dwCheckPoint", wintypes.DWORD),
+                    ("dwWaitHint", wintypes.DWORD)]
+
+    status = SERVICE_STATUS(SERVICE_WIN32_OWN_PROCESS, SERVICE_START_PENDING,
+                            0, 0, 0, 1, 15000)
+    handle = {"h": wintypes.HANDLE(0)}
+    stop_event = threading.Event()
+
+    def report(cur, accepted=0, hint=0, exit_code=0):
+        status.dwCurrentState = cur
+        status.dwControlsAccepted = accepted
+        status.dwWin32ExitCode = exit_code
+        status.dwWaitHint = hint
+        if handle["h"]:
+            advapi32.SetServiceStatus(handle["h"], ctypes.byref(status))
+
+    HANDLER_FN = ctypes.WINFUNCTYPE(wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+                                    wintypes.LPVOID, wintypes.LPVOID)
+
+    def _handler(control, event_type, event_data, context):
+        if control == SERVICE_CONTROL_STOP:
+            report(SERVICE_STOP_PENDING, hint=10000)
+            stop_event.set()
+        return 0
+
+    handler_ref = HANDLER_FN(_handler)   # 必须持引用，否则被 GC 回收
+
+    def _service_main(argc, argv):
+        handle["h"] = advapi32.RegisterServiceCtrlHandlerExW(APP_NAME, handler_ref, None)
+        report(SERVICE_START_PENDING, hint=15000)
+        try:
+            os.chdir(APP_DIR)
+        except Exception:
+            pass
+        threading.Thread(target=_svc_worker, args=(stop_event,), daemon=True).start()
+        for _ in range(250):                     # 最多等 25 秒就绪
+            if _SERVICE_READY or stop_event.is_set():
+                break
+            time.sleep(0.1)
+        report(SERVICE_RUNNING, SERVICE_ACCEPT_STOP)
+        log("服务模式：已上报 RUNNING")
+        stop_event.wait()
+        if _HTTPD is not None:
+            try:
+                _HTTPD.shutdown()
+            except Exception:
+                pass
+        time.sleep(0.3)
+        report(SERVICE_STOPPED)
+        log("服务模式：已上报 STOPPED")
+
+    SERVICE_MAIN_FN = ctypes.WINFUNCTYPE(None, wintypes.DWORD,
+                                         ctypes.POINTER(wintypes.LPWSTR))
+
+    class SERVICE_TABLE_ENTRY(ctypes.Structure):
+        _fields_ = [("lpServiceName", wintypes.LPWSTR),
+                    ("lpServiceProc", SERVICE_MAIN_FN)]
+
+    service_main_ref = SERVICE_MAIN_FN(_service_main)
+    table = (SERVICE_TABLE_ENTRY * 2)()
+    table[0].lpServiceName = APP_NAME
+    table[0].lpServiceProc = service_main_ref
+    table[1].lpServiceName = None
+    table[1].lpServiceProc = SERVICE_MAIN_FN()
+
+    ok = advapi32.StartServiceCtrlDispatcherW(ctypes.byref(table))
+    if not ok:
+        err = ctypes.get_last_error()
+        log("StartServiceCtrlDispatcherW 失败：%s（1063/10309 表示不是由 SCM 启动，"
+            "请用 sc start 或服务管理器启动）" % err)
+        return 1
+    return 0
+
+
 def main():
+    if "--svc" in sys.argv and not _IN_SERVICE_WORKER:
+        return _run_as_windows_service()
     load_config()
     if "--printers" in sys.argv:
         print("打印机列表：")
@@ -730,6 +850,9 @@ def main():
     if httpd is None:
         log("无法监听端口，退出")
         sys.exit(1)
+    global _HTTPD, _SERVICE_READY
+    _HTTPD = httpd
+    _SERVICE_READY = True
 
     ips = lan_ips()
     log("=" * 56)

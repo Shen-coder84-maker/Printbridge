@@ -66,6 +66,25 @@ python server.py
 # 控制台：http://127.0.0.1:18080/
 ```
 
+**部署为 Windows 服务（生产推荐）**
+
+程序内置 SCM 控制接口（`--svc`，`StartServiceCtrlDispatcherW` + HandlerEx）：开机自启、不依赖用户登录、
+**IDE / 终端 / 自动化工具退出都不受影响**，异常退出由系统按 `sc failure` 策略自动重启。
+
+管理员身份运行 `安装服务.bat`，或手动执行：
+
+```bat
+sc create PrintBridge binPath= "\"D:\path\PrintBridge-Windows\PrintBridge.exe\" --svc" start= auto DisplayName= "PrintBridge 打印服务" obj= LocalSystem
+sc description PrintBridge "安卓手机 -> 局域网 -> USB 打印机；控制台 http://127.0.0.1:18080/"
+sc failure PrintBridge reset= 86400 actions= restart/5000/restart/10000/restart/30000
+sc start PrintBridge
+```
+
+- 默认以 **LocalSystem** 运行。若打印时找不到打印机（LocalSystem 不继承用户的打印机上下文），
+  改用当前账户：`sc config PrintBridge obj= ".\你的用户名" password= "你的Windows密码"`，再 `sc stop` + `sc start`。
+- 服务与手动启动的实例共用单实例锁，不能同时运行。
+- 卸载：管理员运行 `卸载服务.bat`。
+
 打包成"双击即用"的发布目录（推荐给最终用户）：
 
 ```bash
