@@ -263,6 +263,14 @@ def save_probe(filename, data):
     with open(path, "wb") as f:
         f.write(data)
     pages, kind = pe.count_pages(path)
+    if kind == "office" and pages is None:
+        # Word/Excel/PPT 数不出页数：先转成 PDF（顺带缓存，打印时直接复用）
+        try:
+            n, _pdf = pe.prepare_office(path, load_config())
+            if n:
+                pages = n
+        except Exception as e:
+            log("预检时统计 Office 页数失败：%s" % e)
     return {"probe_id": pid, "name": filename, "size": len(data),
             "pages": pages, "kind": kind, "path": path}
 
@@ -589,8 +597,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": "文件已过期，请重新选择文件"}, 410)
                 return
             fname = probe_name(src)
-            tmp = os.path.join(INBOX_DIR, "%s_%s_%s" % (stamp, uuid.uuid4().hex[:6], fname))
-            os.replace(src, tmp)
+            # 预检阶段已把 Office 文档转成 PDF：直接打印该 PDF，省掉二次转换，
+            # 也让页码/方向对 Office 文件生效
+            cached_pdf = os.path.splitext(src)[0] + ".pdf"
+            if os.path.isfile(cached_pdf) and pe.file_kind(src) == "office":
+                tmp = os.path.join(INBOX_DIR, "%s_%s_%s.pdf"
+                                   % (stamp, uuid.uuid4().hex[:6],
+                                      os.path.splitext(fname)[0]))
+                os.replace(cached_pdf, tmp)
+                try:
+                    os.remove(src)
+                except Exception:
+                    pass
+            else:
+                tmp = os.path.join(INBOX_DIR, "%s_%s_%s" % (stamp, uuid.uuid4().hex[:6], fname))
+                os.replace(src, tmp)
         else:
             if "file" not in files:
                 self._json({"ok": False, "error": "缺少 file 字段"}, 400)

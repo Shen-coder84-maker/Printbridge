@@ -670,6 +670,34 @@ def print_office(path, printer, copies=1, config=None, pages=None, orient="auto"
                      % (os.path.splitext(path)[1], msg, msg2))
 
 
+def prepare_office(path, config=None):
+    """把 Office 文档转成 PDF 并缓存在同名的 .pdf 旁。
+
+    返回 (页数, pdf路径)；转换不可用时返回 (None, None)。
+    预检接口用它统计页数，打印时直接复用缓存，避免转两次。
+    """
+    soffice = _find_soffice(config or {})
+    if not soffice:
+        return None, None
+    base = os.path.splitext(path)[0]
+    cached = base + ".pdf"
+    if not (os.path.isfile(cached) and os.path.getsize(cached) > 0):
+        try:
+            made = _office_to_pdf(soffice, path)
+        except Exception as e:
+            _log("Office 转 PDF 失败：%s" % e)
+            return None, None
+        try:
+            shutil.move(made, cached)
+        except Exception:
+            cached = made
+    try:
+        from pypdf import PdfReader
+        return len(PdfReader(cached).pages), cached
+    except Exception:
+        return None, cached
+
+
 def _current_session_id():
     """当前进程所在的 Windows 会话号；服务进程为 0"""
     try:
@@ -700,7 +728,7 @@ def _find_soffice(config):
     return extra if os.path.isfile(extra) else None
 
 
-def _office_to_pdf(soffice, path):
+def _office_to_pdf(soffice, path, timeout=60):
     """用 LibreOffice headless 把 Office 文档转成 PDF，返回临时 PDF 路径"""
     tmpdir = os.path.join(os.environ.get("TEMP") or os.path.dirname(path), "pb_conv")
     os.makedirs(tmpdir, exist_ok=True)
@@ -710,7 +738,7 @@ def _office_to_pdf(soffice, path):
     cmd = [soffice, "--headless", "--norestore", "--nolockcheck",
            "-env:UserInstallation=file:///" + profile.replace("\\", "/"),
            "--convert-to", "pdf", "--outdir", tmpdir, path]
-    p = subprocess.run(cmd, timeout=180, stdin=subprocess.DEVNULL,
+    p = subprocess.run(cmd, timeout=timeout, stdin=subprocess.DEVNULL,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                        creationflags=CREATE_NO_WINDOW)
     base = os.path.splitext(os.path.basename(path))[0] + ".pdf"
