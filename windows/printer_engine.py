@@ -617,21 +617,108 @@ def print_pdf(path, printer, copies=1, config=None, duplex=False, pages=None, or
 
 
 def print_office(path, printer, copies=1, config=None, pages=None, orient="auto"):
-    """Word/Excel/PPT/TXT：走关联程序 print 动词"""
+    """Word/Excel/PPT/TXT
+
+    优先用 LibreOffice 无界面转 PDF，再交给 pdfium 打印 —— 这样才能支持页码/方向，
+    也不受 Session 0 限制。只有找不到 LibreOffice 时才退回系统 print 动词。
+    """
+    config = config or {}
     printer = resolve_printer(printer)
+    soffice = _find_soffice(config)
+
+    if soffice:
+        try:
+            pdf_path = _office_to_pdf(soffice, path)
+        except Exception as e:
+            _log("LibreOffice 转换失败：%s" % e)
+            pdf_path = None
+        if pdf_path:
+            try:
+                return print_pdf_pdfium(pdf_path, printer, copies, config, pages, orient)
+            finally:
+                try:
+                    os.remove(pdf_path)
+                except Exception:
+                    pass
+
+    # 兜底：系统关联程序。Session 0（Windows 服务）下必然失败，直接给出可操作的提示。
+    session = _current_session_id()
+    if session == 0:
+        raise PrintError(
+            "Word/Excel/PPT 在 Windows 服务模式下无法打印：服务运行在 Session 0，"
+            "没有桌面，WPS/Office 不能被执行。请改用以下任一方式："
+            "① 把文件另存为 PDF 后再打印（推荐，可保留页码/方向）；"
+            "② 停掉服务，改用【启动服务.bat】手动运行后打印；"
+            "③ 安装 LibreOffice 后本服务可自动转 PDF 打印。")
+
     warn = "该格式不支持指定页码，已整份打印" if pages else ""
     if (orient or "auto").strip().lower() not in ("", "auto", "自动"):
         warn = (warn + "；" if warn else "") + "该格式无法控制纸张方向，已按文档原设置打印"
     ok, msg = shell_print(path, printer, "print")
     if ok:
         return {"engine": "shell", "pages": None, "printer": printer,
-                "warning": warn, "paper": "default"}
+                "warning": (warn + "；" if warn else "") +
+                           "已交给 WPS/Office，系统无法回执是否真的打印",
+                "paper": "default"}
     ok, msg2 = shell_print(path, printer, "printto", '"%s"' % printer)
     if ok:
         return {"engine": "shell-printto", "pages": None, "printer": printer,
-                "warning": warn, "paper": "default"}
+                "warning": (warn + "；" if warn else "") +
+                           "已交给 WPS/Office，系统无法回执是否真的打印",
+                "paper": "default"}
     raise PrintError("系统未注册该文件类型的打印动作：%s（%s / %s）"
                      % (os.path.splitext(path)[1], msg, msg2))
+
+
+def _current_session_id():
+    """当前进程所在的 Windows 会话号；服务进程为 0"""
+    try:
+        sid = wintypes.DWORD(0)
+        if ctypes.windll.kernel32.ProcessIdToSessionId(
+                ctypes.windll.kernel32.GetCurrentProcessId(), ctypes.byref(sid)):
+            return sid.value
+    except Exception:
+        pass
+    return -1
+
+
+SOFFICE_CANDIDATES = [
+    r"C:\Program Files\LibreOffice\program\soffice.exe",
+    r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+]
+
+
+def _find_soffice(config):
+    p = (config or {}).get("soffice_path")
+    if p and os.path.isfile(p):
+        return p
+    for c in SOFFICE_CANDIDATES:
+        if os.path.isfile(c):
+            return c
+    extra = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools",
+                         "LibreOffice", "program", "soffice.exe")
+    return extra if os.path.isfile(extra) else None
+
+
+def _office_to_pdf(soffice, path):
+    """用 LibreOffice headless 把 Office 文档转成 PDF，返回临时 PDF 路径"""
+    tmpdir = os.path.join(os.environ.get("TEMP") or os.path.dirname(path), "pb_conv")
+    os.makedirs(tmpdir, exist_ok=True)
+    # 指定独立的用户配置目录：服务账户(LocalSystem)下默认 profile 可能不可写或互相锁死
+    profile = os.path.join(os.environ.get("TEMP") or r"C:\Windows\Temp", "pb_lo_profile")
+    os.makedirs(profile, exist_ok=True)
+    cmd = [soffice, "--headless", "--norestore", "--nolockcheck",
+           "-env:UserInstallation=file:///" + profile.replace("\\", "/"),
+           "--convert-to", "pdf", "--outdir", tmpdir, path]
+    p = subprocess.run(cmd, timeout=180, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       creationflags=CREATE_NO_WINDOW)
+    base = os.path.splitext(os.path.basename(path))[0] + ".pdf"
+    out = os.path.join(tmpdir, base)
+    if os.path.isfile(out) and os.path.getsize(out) > 0:
+        return out
+    raise PrintError("转换未产生 PDF（rc=%s）：%s"
+                     % (p.returncode, (p.stderr or p.stdout).decode("utf-8", "ignore")[:200]))
 
 
 def file_kind(path):
