@@ -52,3 +52,6 @@ desktop.ini
 
 # 生成物：图标由 android/make_icon.py 生成
 android/app/src/main/res/drawable/ic_app.png
+
+# 本地推送脚本，不入库
+push_to_github.cmd
