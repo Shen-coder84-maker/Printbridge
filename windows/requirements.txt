@@ -1,0 +1,5 @@
+Pillow>=10.0
+pypdf>=4.0
+pypdfium2>=4.0
+# 打包 exe 时额外需要：
+# pyinstaller>=6.0

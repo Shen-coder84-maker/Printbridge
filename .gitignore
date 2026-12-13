@@ -1,0 +1,54 @@
+# ---- 构建产物 ----
+dist/
+build/
+release/
+*.spec
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# ---- 本地工具链（体积大，自行下载）----
+tools/
+android-sdk/
+jdk*/
+
+# ---- 运行时数据：打印过的文件 / 日志 / 本机配置（含隐私，绝不入库）----
+data/
+config.json
+*.log
+*.log.1
+guard.log
+service.lock
+stop.flag
+_printtest.json
+sumatra_diag.json
+
+# ---- 二进制与签名件 ----
+*.exe
+*.apk
+*.idsig
+*.keystore
+*.jks
+*.ico
+*.dll
+*.pyd
+*.so
+
+# ---- IDE / 编辑器 ----
+.idea/
+.vscode/
+*.iml
+.gradle/
+local.properties
+*.swp
+
+# ---- 系统 ----
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- 智能体工作区 ----
+.workbuddy/
+
+# 生成物：图标由 android/make_icon.py 生成
+android/app/src/main/res/drawable/ic_app.png
