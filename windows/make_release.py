@@ -39,12 +39,26 @@ def copy_scripts():
     for pattern in ("*.bat", "*.vbs"):
         for src in sorted(glob.glob(os.path.join(HERE, pattern))):
             text = open(src, "r", encoding="utf-8-sig").read()
+            name = os.path.basename(src)
+            # autostart.vbs 里的安装目录占位符替换成真实路径（VBS 字符串里 \ 无需转义）
+            if name == "autostart.vbs":
+                text = text.replace("__INSTALL_DIR__", OUT)
             text = text.replace("\r\n", "\n").replace("\n", "\r\n")
-            dst = os.path.join(OUT, os.path.basename(src))
+            dst = os.path.join(OUT, name)
             with open(dst, "wb") as f:
                 f.write(text.encode("gbk", "replace"))   # GBK 失败字符用 ? 兜底
             count += 1
-            log("脚本 -> %s" % os.path.basename(dst))
+            log("脚本 -> %s" % name)
+
+    # guard.vbs：守护脚本的 ASCII 副本，供 autostart.vbs 与外部引用
+    guard_src = os.path.join(HERE, "守护启动.vbs")
+    if os.path.isfile(guard_src):
+        t = open(guard_src, "r", encoding="utf-8-sig").read()
+        t = t.replace("\r\n", "\n").replace("\n", "\r\n")
+        with open(os.path.join(OUT, "guard.vbs"), "wb") as f:
+            f.write(t.encode("gbk", "replace"))
+        count += 1
+        log("脚本 -> guard.vbs（守护副本）")
     return count
 
 
