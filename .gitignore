@@ -36,7 +36,7 @@ sumatra_diag.json
 
 # ---- IDE / 编辑器 ----
 .idea/
-.vscode/
+.vscode/settings.json
 *.iml
 .gradle/
 local.properties
@@ -55,3 +55,6 @@ android/app/src/main/res/drawable/ic_app.png
 
 # 本地推送脚本，不入库
 push_to_github.cmd
+
+# VS Code 本机设置（含个人路径），不入库
+.vscode/settings.json

@@ -1,0 +1,42 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "启动打印服务（开发模式）",
+      "detail": "用源码跑 windows/server.py，控制台在 http://127.0.0.1:18080/",
+      "type": "shell",
+      "command": "python",
+      "args": ["windows/server.py"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" }
+    },
+    {
+      "label": "生成 Windows 发布包",
+      "detail": "把 .bat/.vbs 转 GBK 并生成 release/PrintBridge-Windows/",
+      "type": "shell",
+      "command": "python",
+      "args": ["windows/make_release.py"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "打包 exe（需要 tools/SumatraPDF.exe）",
+      "type": "shell",
+      "command": "python",
+      "args": ["windows/make_release.py", "--build-exe"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "构建安卓 APK",
+      "detail": "先用 make_icon.py 生成图标，再 aapt2+javac+d8 打包",
+      "type": "shell",
+      "command": "bash",
+      "args": ["-c", "python android/make_icon.py && bash android/build_apk.sh"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ]
+}
